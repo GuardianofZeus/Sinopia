@@ -1,0 +1,72 @@
+# Builds the Sinopia desktop app (desktop/, Rust + Tauri) for Windows and Linux.
+#
+# Run it from GitHub: Actions → "Desktop app" → Run workflow. When it finishes, the
+# installers are on the Releases page as a draft release (Windows .msi and setup .exe,
+# Linux .deb, .rpm and .AppImage). Pushing a tag such as v0.2.0 does the same.
+# Pull requests that touch desktop/ only run the Rust checks.
+name: Desktop app
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths: ['desktop/**', 'index.html', '.github/workflows/desktop.yml']
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux libraries for the webview
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - name: Format, lint and test
+        working-directory: desktop
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+      - name: Stroke engine baseline
+        run: node tools/stroke-sim.js
+
+  build:
+    if: github.event_name != 'pull_request'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux libraries for the webview
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev patchelf
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+      - name: Tauri CLI
+        run: npm install -g @tauri-apps/cli@2
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: desktop
+          tauriScript: tauri
+          tagName: desktop-v__VERSION__
+          releaseName: Sinopia desktop v__VERSION__
+          releaseBody: Installers for the Sinopia desktop app. Windows may warn that the app is unrecognized because it isn't code-signed yet; choose More info → Run anyway.
+          releaseDraft: true

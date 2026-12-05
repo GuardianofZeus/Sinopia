@@ -10,7 +10,7 @@ Ben's list from 2026-11-06, grouped into phases. One codebase serves two edition
 | Platform | Route | Why |
 |---|---|---|
 | iPad | **PWA** (Safari → Share → Add to Home Screen) | Apple only lets native iPad apps be built on a Mac with Xcode. A PWA runs full screen, works offline, and gets Apple Pencil pressure through the same pointer events the browser uses. |
-| Windows | PWA first (Edge or Chrome → Install), then **Tauri** later if needed | Tauri is a small native wrapper (about 10 MB, not Electron's 150 MB). It adds real file dialogs, file associations and an .exe installer. It's only worth it once File → Save / Open needs more than the browser's file access gives. |
+| Windows and Linux | **Tauri** desktop app (`desktop/`, Rust), since 2026-12-05. The PWA install still works | Tauri is a small native wrapper (a 1.7 MB Linux package, not Electron's 150 MB). It adds real file dialogs, file associations and installers. See Phase 7. |
 
 Both editions are the same code. The App's extra features load only when the app is installed or the `?app` flag is set, so the web version stays light and the drawing path never changes.
 
@@ -79,6 +79,16 @@ Both editions are the same code. The App's extra features load only when the app
 - [x] Fixed: Doc size did nothing (a function name clash); the rectangle guide and Rectangle select buttons were crossed
 - [x] iPad: numbered group-jump buttons on the touch dock; Procreate-style multi-layer selection (swipe right) with Group / Merge / Delete
 - [ ] Later: adjustment *layers* (non-destructive), Selective Color, Match Color; transform and move several selected layers at once
+
+## Phase 7: Rust (started 2026-12-05)
+
+Ben's next step after moving to a new PC: "transferring to Rust". The plan moves Sinopia over in stages, so the drawing feel never regresses and the free web and iPad version keeps working the whole way.
+
+- [x] **7a. Rust desktop shell.** `desktop/` is a Tauri 2 app around the same `index.html`: native Save / Open dialogs, Ctrl+S back to the same file, PNG export to a chosen file, `.sinopia` file association, installers for Windows and Linux built by GitHub Actions (Actions → Desktop app). The web edition is unchanged.
+- [ ] 7b. Check the shell on Ben's PCs: pen pressure on Linux (WebKitGTK) and Windows (WebView2), WebGL speed, big brushes. If Linux pressure is poor, the fallback is reading the tablet in Rust and passing it to the page.
+- [ ] 7c. **Stroke engine in Rust.** Port the code between `/*ENGINE-START*/` and `/*ENGINE-END*/` to a Rust crate, compiled to WebAssembly for the browser (and the raster worker) and native for the app. Accept it only when `tools/stroke-sim.js` gives the same edge error and taper results and it's at least as fast. This is the first step that adds a build step, so the `.wasm` would be committed and `index.html` would fall back to the JS engine if it can't load.
+- [ ] 7d. Heavy image work in Rust: EXR reading (adding PIZ / DWA, which are hard in JS), project file packing, filters on very large images.
+- [ ] 7e. Decide then whether a fully native renderer (wgpu) is worth it. Until then the UI stays in `index.html`, and the iPad keeps using the web build.
 
 ## From Leonardo, worth borrowing
 

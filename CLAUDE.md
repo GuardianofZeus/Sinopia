@@ -9,6 +9,7 @@ Owner: Ben Franz (3D/VFX artist, Windows PC with a pen tablet). He prefers conci
 - **Stroke smoothness and latency.** Ben's top praise was how smooth drawing feels. Never put framework or DOM work on the drawing hot path. No React for the canvas.
 - **Clean anti-aliasing at every angle and size.** Verify with `tools/stroke-sim.js` after any change to the engine.
 - **Single file, no build step**, unless Ben explicitly asks to change that. The app itself is all in `index.html`. `manifest.webmanifest`, `sw.js` and `icons/` only make it installable (iPad Home Screen, desktop install); it runs without them.
+- **The desktop app wraps the same file** (2026-12-05, Ben: "transferring to Rust"). `desktop/` is a Tauri 2 shell (Rust) that embeds `index.html` as is (`frontendDist: ["../index.html"]`), so there's still no build step for the web. Page-side native calls go only through `NATIVE` (null in a browser). Later Rust stages are in `ROADMAP.md` Phase 7.
 - **Two editions, one codebase** (Ben, 2026-11-06): a light web version and a full downloadable "App" version. iPad comes first, as a PWA (Apple only allows native iPad builds on a Mac). See `ROADMAP.md` for the phases. App-only features must not touch the drawing hot path.
 
 ## Architecture (all in `index.html`)
@@ -139,6 +140,13 @@ Owner: Ben Franz (3D/VFX artist, Windows PC with a pen tablet). He prefers conci
 - `makeMovable` is now only used for the filter sheet (`S.layout.flt`). Double-clicking a grip resets it, and so does Reset panel positions in the shortcut sheet.
 - `showMenu(anchor, items)` is a small pop-up menu, used by the New doc ▾ presets (`DOC_PRESETS`, shared with the Doc size dialog; `presetDoc` centers on the selection or screen; `S.docBlank` makes blank pages), and meant for the App edition's menu bar.
 - **Shortcut sheet** (`?`, `#keysDlg`): searchable, built from `KEYS`. **That array is now the source for the in-app shortcut list**, and the welcome card only lists the basics.
+
+**Desktop app** (`desktop/`, Rust + Tauri 2; 2026-12-05).
+- `src/main.rs` has five commands: `save_dialog(name, kind)` and `open_dialog()` (tauri-plugin-dialog, run in `spawn_blocking`), `write_file` (raw request body, path in a URI-encoded `path` header, written to `<path>.saving` then renamed), `read_file(path)` (returns raw bytes), and `launch_file()` (the `.sinopia` given on the command line or, on macOS, `RunEvent::Opened`; handed out once). Only `.sinopia` (and `.png` for writing) paths are accepted.
+- In `index.html`, `NATIVE` wraps `window.__TAURI__.core.invoke` (`withGlobalTauri`). `saveProject` / `openProject` take the native branch first (WebView2 also has `showSaveFilePicker`, which would otherwise win); the remembered file is `{kind:'path', path, name}` in `fileHandle` and `handle/<fileId>`, like a browser handle. Export's Download button saves through it. `APP_AUTO` is true in the shell, and `bootFile` opens a launch file.
+- `dragDropEnabled: false` so the page's own drop handlers get files. The service worker never registers there (not https).
+- Switching files sets sessionStorage `sinopia.noHome`, so the reload lands in the chosen drawing instead of Home again (this affected the web App edition too).
+- Builds: `.github/workflows/desktop.yml` (Run workflow or a `v*` tag → draft release with Windows and Linux installers; PRs run fmt, clippy, tests and the stroke sim). Locally: `cargo run` / `cargo test` in `desktop/`, `npx @tauri-apps/cli@2 build` for installers. Linux needs `libwebkit2gtk-4.1-dev`. Checked 2026-12-05 under Xvfb: the window boots, the bridge round-trips bytes, and launching with a `.sinopia` path opens it as a new drawing.
 
 **App edition** (Phase 3, 2026-11-06). The menu bar is now always shown (2026-11-07); `isApp()` (installed, `?app`, or `S.app`) only decides Home-at-start and image drops.
 - `CMDS` is the command list: `[menu, id, label, default key, run, only:'doc'|'canvas']`. Menus, the shortcut editor and custom keys are all built from it.
@@ -315,6 +323,8 @@ Owner: Ben Franz (3D/VFX artist, Windows PC with a pen tablet). He prefers conci
 - **Export:** trims to the drawing and shows the result in a dialog. A Download PNG button appears only when running standalone (not inside an iframe).
 
 ## Testing
+
+- `cd desktop && cargo test` checks the desktop shell's file-type guard. The page's native branch can be checked in Playwright by stubbing `window.__TAURI__.core.invoke`.
 
 - `node tools/stroke-sim.js` pulls the engine out of `index.html` and compares strokes against a supersampled ideal at 13 angles and 7 sizes.
 - It also checks a pressure taper and times one stroke.

@@ -5328,9 +5328,29 @@ async function doExport() {
   $('exportDlg').hidden = false;
 }
 $('exportBtn').onclick = doExport;
+/* Desktop app (desktop/, Rust + Tauri): native Save / Open dialogs and real files on disk. null in a browser,
+   so the web edition takes none of these paths. */
+const NATIVE = window.__TAURI__ && window.__TAURI__.core ? (() => {
+  const inv = window.__TAURI__.core.invoke;
+  return {
+    saveDialog: (name, kind) => inv('save_dialog', { name, kind }),
+    openDialog: () => inv('open_dialog'),
+    write: async (path, blob) => inv('write_file', new Uint8Array(await blob.arrayBuffer()), { headers: { path: encodeURIComponent(path) } }),
+    read: async path => new Uint8Array(await inv('read_file', { path })),
+    launchFile: () => inv('launch_file'),
+  };
+})() : null;
+const baseName = p => String(p).split(/[\\/]/).pop();
 const standalone = (() => { try { return window.self === window.top; } catch (e) { return false; } })();
 if (standalone) $('downloadImg').hidden = false;
-$('downloadImg').onclick = () => { const a = document.createElement('a'); a.href = exportUrl; a.download = 'sinopia-' + new Date().toISOString().slice(0, 10) + '.png'; document.body.appendChild(a); a.click(); a.remove(); };
+$('downloadImg').onclick = async () => {
+  const name = 'sinopia-' + new Date().toISOString().slice(0, 10) + '.png';
+  if (NATIVE) {
+    try { const p = await NATIVE.saveDialog(name, 'png'); if (p) { await NATIVE.write(p, exportBlob); toast('Saved ' + baseName(p)); } } catch (e) { toast('Couldn’t save the image: ' + e); }
+    return;
+  }
+  const a = document.createElement('a'); a.href = exportUrl; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+};
 $('exportTransparent').onchange = doExport;
 $('closeExport').onclick = () => { $('exportDlg').hidden = true; };
 $('exportDlg').addEventListener('pointerdown', e => { if (e.target === $('exportDlg')) $('exportDlg').hidden = true; });
@@ -5344,7 +5364,7 @@ $('copyImg').onclick = () => {
 /* ---------- App edition ----------
    One codebase: the menu bar shows when Sinopia runs as an installed app (display-mode standalone/fullscreen), with
    ?app in the URL, or when turned on in the shortcut sheet. Nothing here runs while drawing. */
-const APP_AUTO = matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches || QS.has('app');
+const APP_AUTO = !!NATIVE || matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches || QS.has('app');
 const isApp = () => S.app != null ? S.app : APP_AUTO;
 function ask(msg, yes = 'OK') {   // a themed confirm
   return new Promise(res => {
@@ -6301,6 +6321,19 @@ async function buildProject() {
 }
 async function saveProject(asNew) {
   if (!idle()) return;
+  if (NATIVE) {   // desktop app: Ctrl+S rewrites the same file; the path is kept like a browser file handle
+    if (!fileHandle || fileHandle.kind !== 'path' || asNew) {
+      const path = await NATIVE.saveDialog(fileName, 'sinopia');
+      if (!path) { toast('Not saved'); return; }
+      fileHandle = { kind: 'path', path, name: baseName(path) };
+      const h = fileHandle; getDB().then(() => db && idb('readwrite', s => s.put(h, 'handle/' + fileId)));
+    }
+    toast('Saving…');
+    const blob = await buildProject();
+    try { await NATIVE.write(fileHandle.path, blob); fileName = fileHandle.name; toast('Saved ' + fileName + ' (' + (blob.size / 1048576).toFixed(1) + ' MB)'); }
+    catch (e) { toast('Couldn’t save: ' + e); }
+    return;
+  }
   let pick = !!(window.showSaveFilePicker && standalone);
   if (pick) {   // ask for the file (or the permission to rewrite it) first, while the key press still counts as a user action
     try {
@@ -6323,8 +6356,13 @@ async function saveProject(asNew) {
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   toast('Downloaded ' + fileName + '. Open it again with File → Open project');
 }
+async function openNativePath(path) {
+  try { const u8 = await NATIVE.read(path); await importProject(new File([u8], baseName(path)), { kind: 'path', path, name: baseName(path) }); }
+  catch (e) { toast('Couldn’t open that file'); }
+}
 async function openProject() {
   if (!idle()) return;
+  if (NATIVE) { const path = await NATIVE.openDialog(); if (path) await openNativePath(path); return; }
   if (window.showOpenFilePicker && standalone) {
     try { const [h] = await showOpenFilePicker({ types: [{ description: 'Sinopia project', accept: { 'application/octet-stream': ['.sinopia'] } }] }); await importProject(await h.getFile(), h); } catch (e) { if (e && e.name !== 'AbortError') toast('Couldn’t open that file'); }
     return;
@@ -6350,7 +6388,8 @@ async function bootFile() {
   await getDB(); if (!db) return;
   const imp = await idbGet('import/' + fileId);
   if (imp) { await idb('readwrite', s => s.delete('import/' + fileId)); await loadProject(imp); }
-  const h = await idbGet('handle/' + fileId); if (h && h.kind === 'file') { fileHandle = h; fileName = h.name; }
+  const h = await idbGet('handle/' + fileId); if (h && (h.kind === 'file' || (NATIVE && h.kind === 'path'))) { fileHandle = h; fileName = h.name; }
+  if (NATIVE) { const p = await NATIVE.launchFile(); if (p) await openNativePath(p); }   // a double-clicked .sinopia file
 }
 async function loadProject(file) {
   const buf = await file.arrayBuffer(), u8 = new Uint8Array(buf);
@@ -6550,6 +6589,7 @@ async function switchFile(id, asked) {
   toast('Opening…');
   collabEnd(); settle(); flushSettings(); flushNotes(); flushDocs();
   await saveNow(); await saveThumb();
+  try { sessionStorage.setItem('sinopia.noHome', '1'); } catch (e) {}   // land in the drawing that was picked, not on Home again
   LS.set('sinopia.file', id); location.reload();
 }
 async function newDrawing() { if (!(await canLeave())) return; const f = newFileRec(nextName()); await switchFile(f.id, true); }
@@ -6954,7 +6994,8 @@ const joining = (() => { try { return sessionStorage.getItem('sinopia.join'); } 
 loadTiles().then(async n => { booted = true; docs.forEach(makeThumb); boardKey = ''; dirtyScene(); if (n) hideWelcome(); await bootFile(); collabBoot(); });
 buildMenubar(); applyWorkspace();
 document.title = curFile().name + ' · Sinopia';
-if (!joining && (S.homeStart ?? isApp())) openHome();
+const skipHome = (() => { try { const v = sessionStorage.getItem('sinopia.noHome'); sessionStorage.removeItem('sinopia.noHome'); return !!v; } catch (e) { return false; } })();
+if (!joining && !skipHome && (S.homeStart ?? isApp())) openHome();
 // offline + installable (Add to Home Screen on iPad). Only over https, so local testing never serves a stale cached copy.
 if ('serviceWorker' in navigator && location.protocol === 'https:' && standalone) navigator.serviceWorker.register('sw.js').catch(() => {});
 /* Tooltips. Any element with a title gets a themed popup after a short hover (mouse and pen only). The title moves to
