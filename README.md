@@ -95,6 +95,19 @@ An infinite-canvas sketching app that runs in the browser. No install, no accoun
 | Hide panels | Tab |
 | Reset zoom | 0 |
 
+## Desktop app
+
+Sinopia also comes as a desktop app for Windows and Linux, built in Rust with [Tauri](https://tauri.app). It's the same `index.html` in a native window, so drawing feels exactly like the web version, plus:
+
+- real Save and Open dialogs, and Ctrl+S saves straight back to the same `.sinopia` file
+- Export saves the PNG wherever you choose
+- double-clicking a `.sinopia` file opens it in Sinopia
+- it opens to Home, with the App edition's menus
+
+**Get it:** on GitHub, open **Actions → Desktop app → Run workflow**. A few minutes later the installers are on the **Releases** page as a draft (Windows `.msi` / setup `.exe`, Linux `.deb`, `.rpm`, `.AppImage`). Windows may say the app is unrecognized because it isn't code-signed yet: choose **More info → Run anyway**.
+
+**Build it yourself:** install Rust and the [Tauri prerequisites](https://tauri.app/start/prerequisites/), then run `npx @tauri-apps/cli@2 build` in the `desktop` folder. `cargo run` there starts it without making an installer.
+
 ## Drawing together
 
 1. On one PC, double-click **Start collab server.bat** in the Sinopia folder (it needs [Node.js](https://nodejs.org)). If Windows asks about the firewall, allow **Private networks**. Leave the window open.
